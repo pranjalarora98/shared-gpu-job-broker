@@ -63,6 +63,7 @@ def _ready_node(b, node_id, total, used, team):
     n = Node(id=node_id, node_type="x", total_gpus=total, price_per_hour=1.0,
              launched_at=0, state=NodeState.READY, team=team, used_gpus=used)
     b.nodes[node_id] = n
+    b.alive_ids.add(node_id)
     return n
 
 
@@ -188,10 +189,25 @@ def test_complete_reported_by_caller(broker):
 # --- 5. fairness ---------------------------------------------------------------------
 def test_small_team_not_stuck_behind_big_teams_burst():
     b = Broker(calm_provider(), Config(max_nodes=1))
-    b.submit("vision", 1, 60)
-    b.advance(5)                        # vision holds the only node... cap is 1
+    b.submit("vision", 8, 600)
+    b.advance(5)                        # vision fills the only node allowed
     for _ in range(20):
         b.submit("vision", 1, 60)
     nlp, _ = b.submit("nlp", 1, 60)
-    # nlp uses 0 GPUs, vision uses 1: nlp is first in line.
+    # Fair share = 8 GPUs / 2 active teams = 4. Vision uses 8 (over), nlp 0: nlp goes first.
     assert b.queue()[0].id == nlp.id
+
+
+def test_fifo_when_no_team_is_over_its_share():
+    b = Broker(calm_provider(), Config(max_nodes=10))
+    first, _ = b.submit("vision", 1, 60)
+    second, _ = b.submit("nlp", 1, 60)
+    assert [j.id for j in b.queue()] == [first.id, second.id]
+
+
+def test_low_priority_ages_up():
+    b = Broker(calm_provider(), Config(max_nodes=0))   # nothing can ever start
+    low, _ = b.submit("vision", 1, 60, priority="low")
+    b.advance(130)                                     # waited > 2 x aging (60 min)
+    high, _ = b.submit("nlp", 1, 60, priority="high")
+    assert b.queue()[0].id == low.id                   # aged to high rank and older

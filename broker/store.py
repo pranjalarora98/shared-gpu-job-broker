@@ -41,7 +41,7 @@ class Store:
             "now": b.now, "seq": b.seq, "next_job": b.next_job,
             "launch_failures": b.launch_failures,
             "launch_blocked_until": b.launch_blocked_until,
-            "stats": b.stats, "config": b.config.to_dict(),
+            "stats": b.stats, "config": b.config.to_dict(), "overrun": b.overrun,
             "provider": b.provider.to_dict(),
         }
         with self.conn:   # one transaction: all or nothing
@@ -67,6 +67,7 @@ class Store:
         b.launch_failures = meta["launch_failures"]
         b.launch_blocked_until = meta["launch_blocked_until"]
         b.stats = meta["stats"]
+        b.overrun = meta.get("overrun", {})
         for (data,) in self.conn.execute("SELECT data FROM jobs"):
             job = Job.from_dict(json.loads(data))
             b.jobs[job.id] = job
@@ -77,6 +78,7 @@ class Store:
             b.nodes[node.id] = node
         rows = self.conn.execute("SELECT time, seq, kind, payload FROM events ORDER BY time, seq")
         b.events = [(t, seq, kind, json.loads(p)) for t, seq, kind, p in rows]  # sorted = valid heap
+        b.rebuild_indexes()
         reconcile(b)
         return b
 
