@@ -12,7 +12,7 @@ pip install -r requirements.txt
 python -m pytest -q                     # 40 tests, ~2 s
 python scripts/replay.py                # trace replay + policy comparison -> reports/replay.md (~30 s)
 python scripts/eval_retrieval.py        # precision@3 / @5 on the labelled questions
-uvicorn broker.api:main_app --factory   # HTTP API on :8000, docs at /docs, state in ./broker.db
+python -m uvicorn broker.api:main_app --factory   # HTTP API on :8000, docs at /docs, state in ./broker.db
 ```
 
 ## Layout
