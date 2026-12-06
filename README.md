@@ -150,3 +150,7 @@ Times are returned as ISO-8601 UTC (simulated epoch 2025-03-03T00:00Z) and minut
 - Embedding-based retrieval fused with BM25.
 - Row-level persistence or an event log instead of full rewrites; a real job queue if this became multi-process.
 - Prometheus metrics and alerts (queue age, launch failure rate) so the platform team is paged only on sustained problems.
+
+## AI tools and time
+- Time taken: about 3.5-4 hours.
+- AI tools: Claude Opus (in Claude Code).
