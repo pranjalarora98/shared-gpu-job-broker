@@ -1,16 +1,3 @@
-"""Restart safety: the whole broker state lives in one SQLite file.
-
-After every change (submit, cancel, complete, clock advance) the state is
-written in a single transaction, so a crash leaves either the old state or the
-new one, never half of each. On start we load it back: jobs, nodes, pending
-events (so running jobs still end and booting nodes still become ready),
-the simulated clock, idempotency keys and the fake provider (whose nodes keep
-billing across the restart, as the brief says).
-
-Trade-off: rewriting everything per change is simple and fine for thousands
-of jobs. At larger scale I would write only changed rows, or append to an
-event log and replay it.
-"""
 from __future__ import annotations
 
 import json
@@ -44,7 +31,7 @@ class Store:
             "stats": b.stats, "config": b.config.to_dict(), "overrun": b.overrun,
             "provider": b.provider.to_dict(),
         }
-        with self.conn:   # one transaction: all or nothing
+        with self.conn:
             self.conn.execute("DELETE FROM meta")
             self.conn.execute("DELETE FROM jobs")
             self.conn.execute("DELETE FROM nodes")
@@ -77,7 +64,7 @@ class Store:
             node = Node.from_dict(json.loads(data))
             b.nodes[node.id] = node
         rows = self.conn.execute("SELECT time, seq, kind, payload FROM events ORDER BY time, seq")
-        b.events = [(t, seq, kind, json.loads(p)) for t, seq, kind, p in rows]  # sorted = valid heap
+        b.events = [(t, seq, kind, json.loads(p)) for t, seq, kind, p in rows]
         b.rebuild_indexes()
         reconcile(b)
         return b
@@ -87,11 +74,6 @@ class Store:
 
 
 def reconcile(b: Broker) -> list[str]:
-    """Terminate provider nodes the broker does not know about (they bill for nothing).
-
-    With one transaction this should not happen, but against a real cloud a crash
-    between launch_node() and save() would leave such an orphan.
-    """
     orphans = sorted(b.provider.alive_node_ids() - set(b.nodes))
     for nid in orphans:
         b.provider.terminate_node(nid, b.now)
@@ -100,7 +82,6 @@ def reconcile(b: Broker) -> list[str]:
 
 def open_broker(path: str | Path, config: Config | None = None,
                 provider: FakeProvider | None = None) -> tuple[Broker, Store]:
-    """Load the broker from `path` (or create a new one) and save on every change."""
     store = Store(path)
     broker = store.load() or Broker(provider or FakeProvider(), config or Config())
     broker.on_change = store.save

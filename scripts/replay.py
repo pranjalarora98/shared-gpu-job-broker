@@ -1,7 +1,3 @@
-"""Replay data/01a_trace.csv and write reports/replay.md.
-
-Usage:  python scripts/replay.py
-"""
 from __future__ import annotations
 
 import statistics
@@ -12,9 +8,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from broker.engine import Config  # noqa: E402
-from broker.replay import run_replay  # noqa: E402
-from broker.trace import load_trace  # noqa: E402
+from broker.engine import Config
+from broker.replay import run_replay
+from broker.trace import load_trace
 
 SEEDS = [0, 1, 2, 3, 4]
 

@@ -1,17 +1,3 @@
-"""Load and clean 01a_trace.csv for replay.
-
-Problems found in the data and what we do about them:
-  - 15 timestamps carry a +01:00 / -07:00 offset instead of Z. We convert all
-    times to UTC and then sort, which changes the order of those rows.
-  - 13 rows are exact duplicates (same instant and every field equal). We read
-    them as a client retrying the same submission, so each row gets a client key
-    derived from its contents and the broker's idempotency drops the repeat.
-    (Rows that differ only by a few seconds are kept: they are different jobs.)
-  - gpus=3 is not a valid request (1, 2, 4, 8). We round up to 4, the smallest
-    valid size that can run it.
-  - gpus=16 cannot fit on any node (max 8). It would wait forever, so it is
-    rejected and reported, as the API would reject it.
-"""
 from __future__ import annotations
 
 import csv

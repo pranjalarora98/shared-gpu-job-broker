@@ -1,17 +1,3 @@
-"""Cost report: GPU-hours and cost per team for a time window.
-
-Attribution rule: every billed node-minute is charged to the team that owns
-the node at that minute. A node is owned by the team it was launched for, and
-ownership moves when another team's job is placed on it after it emptied. So a
-team pays for:
-  - its jobs' GPU time (used cost), and
-  - the waste its isolation causes: boot time, free GPUs on its nodes, idle
-    time before the reaper, and the 10-minute minimum (idle cost).
-Why: with one-team-per-node isolation, idle GPUs on a team's node exist
-because of that team, and charging it makes the idle third of the bill visible
-and accountable (Finance's question). Launches that never became ready are the
-provider's failure, not a team's, so they go to a separate overhead line.
-"""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -39,7 +25,6 @@ def cost_report(broker, start: float | None = None, end: float | None = None) ->
         for team, s0, s1 in segments:
             who = OVERHEAD if n.state == NodeState.FAILED else team
             teams[who]["node_cost"] += rate * _overlap(s0, s1, start, end)
-        # 10-minute minimum: a lump sum charged at termination to the last owner.
         if n.ended_at is not None and start <= n.ended_at <= end:
             short = MIN_BILLED_MINUTES - (n.ended_at - n.launched_at)
             if short > 0:

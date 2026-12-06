@@ -7,7 +7,6 @@ from retrieval.search import FailureIndex, abstain_accuracy, precision_at_k, red
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 
-# Cluster ids by cause (the same groups as the labelled questions use).
 OOM = {"F001", "F002", "F003", "F004", "F005", "F006", "F910", "F911", "F912"}
 IMAGE = {f"F{i:03d}" for i in range(7, 13)}
 DATA_ACCESS = {f"F{i:03d}" for i in range(13, 19)}
@@ -18,8 +17,6 @@ PREEMPT = {f"F{i:03d}" for i in range(37, 43)}
 TOKEN = {f"F{i:03d}" for i in range(43, 49)}
 DRIVER = {f"F{i:03d}" for i in range(49, 55)}
 
-# Paraphrases NOT in the provided question set (written after the map, so not
-# blind, but none of their exact wording was used to build it).
 HELD_OUT = [
     ("CUDA ran out of memory during the backward pass", OOM),
     ("OOM killer terminated my container", OOM),
@@ -64,13 +61,12 @@ def test_held_out_paraphrases(index):
 
 
 def test_pasted_log_finds_same_cause(index):
-    """Leave-one-out: each log as the query; top-3 of the others should share its fix."""
     by_id = {d.id: d for d in index.docs}
     raw = {json.loads(l)["id"]: json.loads(l) for l in open(DATA / "01b_failure_logs.jsonl", encoding="utf-8")}
     scores = []
     for doc in index.docs:
         if not doc.resolution or doc.id in ("F900", "F901"):
-            continue   # no fix to compare, or the conflicting duplicate pair
+            continue
         got = [r["id"] for r in index.search(raw[doc.id]["log"], k=4) if r["id"] != doc.id][:3]
         scores.append(sum(by_id[g].resolution == doc.resolution for g in got) / 3)
     mean = sum(scores) / len(scores)

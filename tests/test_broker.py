@@ -7,7 +7,6 @@ from broker.models import JobStatus, Node, NodeState
 from conftest import calm_provider
 
 
-# --- 1. submit + idempotency -------------------------------------------------
 def test_same_client_key_returns_same_job(broker):
     a, created_a = broker.submit("vision", 1, 30, client_key="k1")
     b, created_b = broker.submit("vision", 1, 30, client_key="k1")
@@ -28,7 +27,6 @@ def test_invalid_gpu_count_rejected(broker, gpus):
         broker.submit("vision", gpus, 30)
 
 
-# --- 2. scheduling -------------------------------------------------------------
 def test_job_launches_node_then_runs_when_ready(broker):
     job, _ = broker.submit("vision", 2, 30)
     assert job.status == JobStatus.QUEUED
@@ -68,27 +66,26 @@ def _ready_node(b, node_id, total, used, team):
 
 
 def test_best_fit_prefers_node_left_with_fewest_free_gpus(broker):
-    a = _ready_node(broker, "A", total=4, used=1, team="vision")   # 3 free
-    _ready_node(broker, "B", total=8, used=2, team="vision")       # 6 free
+    a = _ready_node(broker, "A", total=4, used=1, team="vision")
+    _ready_node(broker, "B", total=8, used=2, team="vision")
     job, _ = broker.submit("vision", 2, 30)
     assert job.node_id == a.id
 
 
 def test_best_fit_respects_isolation(broker):
-    _ready_node(broker, "A", total=4, used=1, team="speech")       # wrong team
+    _ready_node(broker, "A", total=4, used=1, team="speech")
     b = _ready_node(broker, "B", total=8, used=5, team="vision")
     job, _ = broker.submit("vision", 2, 30)
     assert job.node_id == b.id
 
 
 def test_short_wait_is_preferred_over_new_node(broker):
-    # Node fully busy with a job ending in 5 minutes: a normal job should wait.
     broker.submit("vision", 4, 10)
     broker.advance(5)
     assert len(broker.nodes) == 1
-    broker.advance(3)                   # running job ends at t=15 (expected)
+    broker.advance(3)
     broker.submit("vision", 4, 30)
-    assert len(broker.nodes) == 1       # waited instead of launching
+    assert len(broker.nodes) == 1
     broker.advance(10)
     assert len([j for j in broker.jobs.values() if j.status == JobStatus.RUNNING]) == 1
 
@@ -106,16 +103,16 @@ def test_provider_outage_does_not_break_the_service():
     job, _ = b.submit("vision", 1, 30)
     assert job.status == JobStatus.QUEUED and not b.nodes
     assert b.stats["capacity_errors"] == 1
-    b.advance(30)                       # retries with backoff, then succeeds
+    b.advance(30)
     assert job.status == JobStatus.RUNNING
     assert b.stats["capacity_errors"] >= 2
 
 
 def test_node_that_never_becomes_ready_is_replaced():
     b = Broker(calm_provider(never_ready_prob=1.0), Config())
-    job, _ = b.submit("vision", 1, 30)  # n-1 will never become ready
-    b.provider.never_ready_prob = 0.0   # later launches are fine
-    b.advance(15)                       # provider reports failure at +15
+    job, _ = b.submit("vision", 1, 30)
+    b.provider.never_ready_prob = 0.0
+    b.advance(15)
     first = b.nodes["n-1"]
     assert first.state == NodeState.FAILED
     b.advance(10)
@@ -131,11 +128,10 @@ def test_max_nodes_respected():
     assert len(b.queue()) == 6
 
 
-# --- 3. idle reaper ------------------------------------------------------------
 def test_idle_node_is_reaped_after_n_minutes():
     b = Broker(calm_provider(), Config(reaper_idle_minutes=10))
     b.submit("vision", 1, 20)
-    b.advance(5 + 20)                   # job done at 25
+    b.advance(5 + 20)
     [node] = b.nodes.values()
     assert node.state == NodeState.READY
     b.advance(9)
@@ -148,14 +144,13 @@ def test_node_reused_before_reaper_fires():
     b = Broker(calm_provider(), Config(reaper_idle_minutes=10))
     b.submit("vision", 1, 20)
     b.advance(28)
-    b.submit("speech", 1, 20)           # empty node: another team may use it
+    b.submit("speech", 1, 20)
     [node] = b.nodes.values()
     assert node.team == "speech"
     b.advance(10)
     assert node.state == NodeState.READY
 
 
-# --- 4. lifecycle ----------------------------------------------------------------
 def test_cancel_queued_and_running(broker):
     q, _ = broker.submit("vision", 1, 30)
     broker.cancel(q.id)
@@ -166,7 +161,7 @@ def test_cancel_queued_and_running(broker):
     assert r.status == JobStatus.RUNNING
     broker.cancel(r.id)
     assert r.status == JobStatus.CANCELLED
-    broker.advance(60)                  # its old end event must not resurrect it
+    broker.advance(60)
     assert r.status == JobStatus.CANCELLED
 
 
@@ -186,15 +181,13 @@ def test_complete_reported_by_caller(broker):
     assert j.status == JobStatus.FAILED and j.ended_at == 5
 
 
-# --- 5. fairness ---------------------------------------------------------------------
 def test_small_team_not_stuck_behind_big_teams_burst():
     b = Broker(calm_provider(), Config(max_nodes=1))
     b.submit("vision", 8, 600)
-    b.advance(5)                        # vision fills the only node allowed
+    b.advance(5)
     for _ in range(20):
         b.submit("vision", 1, 60)
     nlp, _ = b.submit("nlp", 1, 60)
-    # Fair share = 8 GPUs / 2 active teams = 4. Vision uses 8 (over), nlp 0: nlp goes first.
     assert b.queue()[0].id == nlp.id
 
 
@@ -206,8 +199,8 @@ def test_fifo_when_no_team_is_over_its_share():
 
 
 def test_low_priority_ages_up():
-    b = Broker(calm_provider(), Config(max_nodes=0))   # nothing can ever start
+    b = Broker(calm_provider(), Config(max_nodes=0))
     low, _ = b.submit("vision", 1, 60, priority="low")
-    b.advance(130)                                     # waited > 2 x aging (60 min)
+    b.advance(130)
     high, _ = b.submit("nlp", 1, 60, priority="high")
-    assert b.queue()[0].id == low.id                   # aged to high rank and older
+    assert b.queue()[0].id == low.id

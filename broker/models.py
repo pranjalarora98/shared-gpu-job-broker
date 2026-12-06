@@ -1,7 +1,3 @@
-"""Core data types: jobs, nodes, node types.
-
-All times are simulated minutes (float) since the broker's epoch.
-"""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
@@ -25,7 +21,6 @@ class Priority(str, Enum):
     HIGH = "high"
 
 
-# Lower rank = served first.
 PRIORITY_RANK = {Priority.HIGH: 0, Priority.NORMAL: 1, Priority.LOW: 2}
 
 ALLOWED_GPUS = (1, 2, 4, 8)
@@ -46,7 +41,6 @@ NODE_TYPES = {
 
 
 def smallest_type_for(gpus: int) -> NodeType | None:
-    """Smallest node type with at least `gpus` GPUs."""
     for t in sorted(NODE_TYPES.values(), key=lambda t: t.gpus):
         if t.gpus >= gpus:
             return t
@@ -54,10 +48,10 @@ def smallest_type_for(gpus: int) -> NodeType | None:
 
 
 class NodeState(str, Enum):
-    LAUNCHING = "launching"   # asked for, billing, not usable yet
+    LAUNCHING = "launching"
     READY = "ready"
     TERMINATED = "terminated"
-    FAILED = "failed"         # never became ready
+    FAILED = "failed"
 
 
 ALIVE = {NodeState.LAUNCHING, NodeState.READY}
@@ -76,11 +70,8 @@ class Job:
     node_id: str | None = None
     started_at: float | None = None
     ended_at: float | None = None
-    # Simulation only: how long the job really runs and how it ends.
-    # The scheduler never reads these; it only knows the estimate.
     actual_minutes: float | None = None
     sim_outcome: JobStatus = JobStatus.SUCCEEDED
-    # Node launched for this job that is still booting (avoids double launches).
     earmark_node_id: str | None = None
 
     def to_dict(self) -> dict:
@@ -109,12 +100,10 @@ class Node:
     state: NodeState = NodeState.LAUNCHING
     ready_at: float | None = None
     ended_at: float | None = None
-    # Isolation label: only this team's jobs may run here. None = empty, any team.
     team: str | None = None
     running: list[str] = field(default_factory=list)
     used_gpus: int = 0
     idle_since: float | None = None
-    # Billing ownership over time: [[team, from, to_or_None], ...]
     owner_segments: list[list] = field(default_factory=list)
 
     @property

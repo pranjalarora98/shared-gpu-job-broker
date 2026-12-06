@@ -1,11 +1,3 @@
-"""HTTP API for the Job Broker (FastAPI). Endpoints are documented in the README.
-
-Run:  uvicorn broker.api:main_app --factory      (state in ./broker.db)
-Docs: http://127.0.0.1:8000/docs
-
-Time is simulated: it only moves with POST /clock/advance (or a test calling the
-broker), so behaviour is deterministic and nothing sleeps.
-"""
 from __future__ import annotations
 
 import os
@@ -82,7 +74,7 @@ def create_app(db_path: str | Path = "broker.db", config: Config | None = None,
                provider: FakeProvider | None = None) -> FastAPI:
     broker, _store = open_broker(db_path, config, provider)
     index = FailureIndex.from_jsonl(DATA / "01b_failure_logs.jsonl")
-    lock = threading.Lock()        # one writer at a time: the broker is not thread-safe
+    lock = threading.Lock()
     app = FastAPI(title="Job Broker", version="1.0")
 
     def errors(fn):
@@ -175,5 +167,4 @@ def create_app(db_path: str | Path = "broker.db", config: Config | None = None,
 
 
 def main_app() -> FastAPI:
-    """Factory for uvicorn: state lives in $BROKER_DB (default ./broker.db)."""
     return create_app(os.environ.get("BROKER_DB", "broker.db"))

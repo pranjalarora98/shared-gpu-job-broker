@@ -1,7 +1,3 @@
-"""Evaluate failure search on data/01c_retrieval_queries.jsonl.
-
-Usage:  python scripts/eval_retrieval.py
-"""
 from __future__ import annotations
 
 import json
@@ -11,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from retrieval.search import FailureIndex, abstain_accuracy, precision_at_k  # noqa: E402
+from retrieval.search import FailureIndex, abstain_accuracy, precision_at_k
 
 
 def main() -> None:

@@ -1,24 +1,3 @@
-"""Find past failures similar to a failed job's log or a free-text question.
-
-Pipeline:
-  1. Redact secrets (bearer tokens, PASSWORD=...): some logs contain them and
-     they must never be indexed or returned.
-  2. Keep the signal: drop INFO/DEBUG/WARN lines (heartbeats, epochs, deprecated
-     flags). The error is the line without a level prefix. Same for log queries.
-  3. Bridge vocabulary: a small map of failure types, each with technical
-     patterns and everyday phrasings ("disk is full" ~ "No space left on
-     device", "exit code 137" ~ OOMKilled). A matched type becomes an extra
-     token on both sides, weighted above plain words.
-  4. Rank with BM25 (implemented here, ~20 lines) over signal lines + the
-     recorded resolution text.
-  5. Abstain: with no failure type matched and only weak word overlap, return
-     nothing rather than unrelated failures.
-
-Why not embeddings: 59 documents, a vocabulary gap that a small map closes,
-no model download, deterministic and explainable results. The next step would
-be adding a small embedding model and fusing the two rankings, which helps
-phrasings the map does not cover.
-"""
 from __future__ import annotations
 
 import json
@@ -35,7 +14,6 @@ SECRETS = [
     (re.compile(r"(?i)\b(\w*(password|passwd|secret|api_key|apikey|token)\w*\s*[=:]\s*)\S+"), r"\1[REDACTED]"),
 ]
 
-# Failure types: patterns are matched against lower-cased text.
 CONCEPTS: dict[str, list[str]] = {
     "oom": [r"out of memory", r"\boom", r"outofmemory", r"\b137\b", r"memory (is )?(exhausted|full)",
             r"ran out of (gpu |cuda )?memory", r"\bvram\b", r"gpu memory", r"cuda memory",
@@ -60,7 +38,6 @@ CONCEPTS: dict[str, list[str]] = {
 }
 _CONCEPT_RE = {name: [re.compile(p) for p in pats] for name, pats in CONCEPTS.items()}
 
-# Words too generic in this corpus to signal anything.
 STOPWORDS = set("""
 a an the and or of to in on at for from by with without is are was were be been it its this that
 my our your i we you me can could should would how do does did what where when why which who
@@ -70,7 +47,7 @@ training train started start starting startup when while mid one two few some al
 """.split())
 
 CONCEPT_WEIGHT = 3.0
-MIN_LEXICAL_SCORE = 4.0     # abstain threshold when no failure type matched
+MIN_LEXICAL_SCORE = 4.0
 K1, B = 1.5, 0.75
 
 
@@ -100,7 +77,7 @@ def concepts(text: str) -> set[str]:
 class Doc:
     id: str
     team: str
-    signal: str          # redacted error line(s)
+    signal: str
     resolution: str
     concepts: set
     tf: Counter
@@ -138,7 +115,7 @@ class FailureIndex:
 
     def search(self, text: str, k: int = 5) -> list[dict]:
         text = redact(text or "")
-        if "\n" in text.strip():                 # a pasted log: keep the error lines
+        if "\n" in text.strip():
             text = " ".join(signal_lines(text))
         q_concepts = concepts(text)
         query: dict[str, float] = {}
@@ -155,9 +132,9 @@ class FailureIndex:
             if s <= 0:
                 continue
             if q_concepts and not (q_concepts & d.concepts):
-                continue                         # a different kind of failure
+                continue
             if not q_concepts and s < MIN_LEXICAL_SCORE:
-                continue                         # weak overlap only: abstain
+                continue
             scored.append((s, d))
         scored.sort(key=lambda x: (-x[0], x[1].id))
         return [self._result(s, d) for s, d in scored[:k]]
@@ -173,14 +150,12 @@ class FailureIndex:
         return out
 
     def _suggest(self, d: Doc) -> str | None:
-        """For a failure with no recorded fix, the most common fix among failures of the same type."""
         fixes = Counter(o.resolution for o in self.docs
                         if o.resolution and o.concepts and o.concepts == d.concepts)
         return fixes.most_common(1)[0][0] if fixes else None
 
 
 def precision_at_k(index: FailureIndex, queries: list[dict], k: int) -> float:
-    """Mean over questions that have relevant logs of |top-k ∩ expected| / k."""
     vals = []
     for q in queries:
         if not q["expected_ids"]:
@@ -191,7 +166,6 @@ def precision_at_k(index: FailureIndex, queries: list[dict], k: int) -> float:
 
 
 def abstain_accuracy(index: FailureIndex, queries: list[dict]) -> float:
-    """Share of questions with no relevant logs for which we return nothing."""
     empty = [q for q in queries if not q["expected_ids"]]
     if not empty:
         return 1.0

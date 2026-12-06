@@ -1,16 +1,3 @@
-"""Fake cloud provider.
-
-It decides what the real cloud would decide: whether a launch succeeds, how long
-boot takes, whether the node never becomes ready. It also keeps its own bill so
-the broker's cost numbers can be checked against it.
-
-Behaviour (from the brief):
-  - CapacityUnavailable comes in bursts: an outage starts with a small
-    probability per launch attempt and lasts 10-40 minutes.
-  - Boot takes 4-8 minutes. About 3% of launches never become ready; the
-    provider reports failure 15 minutes after launch.
-  - Billing: per second, 10-minute minimum, from launch to terminate.
-"""
 from __future__ import annotations
 
 import random
@@ -29,8 +16,8 @@ class CapacityUnavailable(Exception):
 @dataclass
 class LaunchResult:
     node_id: str
-    ready_after: float | None   # minutes until ready, or None if it never will be
-    failed_after: float | None  # minutes until the provider reports failure
+    ready_after: float | None
+    failed_after: float | None
 
 
 class FakeProvider:
@@ -49,10 +36,8 @@ class FakeProvider:
         self.boot_minutes = boot_minutes
         self.outage_until = -1.0
         self.next_id = 1
-        # node_id -> {"type", "launched_at", "terminated_at"}
         self.ledger: dict[str, dict] = {}
 
-    # --- the two calls the brief defines ---------------------------------
     def launch_node(self, node_type: str, now: float) -> LaunchResult:
         if node_type not in NODE_TYPES:
             raise ValueError(f"unknown node type {node_type}")
@@ -74,16 +59,13 @@ class FakeProvider:
         if rec and rec["terminated_at"] is None:
             rec["terminated_at"] = now
 
-    # --- helpers ------------------------------------------------------------
     def force_outage(self, until: float) -> None:
-        """Test hook: make every launch fail until `until`."""
         self.outage_until = until
 
     def alive_node_ids(self) -> set[str]:
         return {nid for nid, r in self.ledger.items() if r["terminated_at"] is None}
 
     def bill(self, now: float) -> float:
-        """Total charged so far (running nodes counted up to now)."""
         total = 0.0
         for rec in self.ledger.values():
             end = rec["terminated_at"] if rec["terminated_at"] is not None else now
@@ -93,7 +75,6 @@ class FakeProvider:
             total += NODE_TYPES[rec["type"]].price_per_hour * minutes / 60.0
         return total
 
-    # --- persistence ----------------------------------------------------------
     def to_dict(self) -> dict:
         state = self.rng.getstate()
         return {

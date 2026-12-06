@@ -1,4 +1,3 @@
-"""Replay a cleaned trace through the broker and summarise waits and cost."""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -10,7 +9,6 @@ from .provider import FakeProvider
 
 
 def percentile(values: list[float], p: float) -> float:
-    """Linear interpolation between closest ranks (same as numpy's default)."""
     if not values:
         return float("nan")
     s = sorted(values)

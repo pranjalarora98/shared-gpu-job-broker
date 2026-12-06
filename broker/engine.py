@@ -1,28 +1,3 @@
-"""The Job Broker: simulated clock, scheduling, lifecycle, idle reaper.
-
-How it works (same idea as a discrete-event simulation):
-  - `events` is a heap of (time, seq, kind, payload). `seq` breaks ties so
-    events at the same time run in insertion order.
-  - The clock jumps from event to event; nothing ever sleeps.
-  - After every event and every API call we run `_schedule()`, because any of
-    them can free GPUs or add work.
-
-Policy summary (details in the README):
-  - Isolation: a node runs one team's jobs at a time (Security's rule).
-  - Placement: best fit, i.e. the ready node that is left with the fewest
-    free GPUs, so other nodes empty out and get reaped.
-  - Order: priority first (with aging so low priority cannot starve), then
-    first come first served, except that a team above its fair share of the
-    GPUs goes behind teams below it (protects small teams from a flood).
-  - Wait or launch: if no node fits, estimate when one will (from the running
-    jobs' estimates, corrected by the team's observed overrun). Wait if that is
-    within the priority's patience (high 0, normal 10, low 30 minutes),
-    otherwise launch a node. Jobs already past their estimate are never waited on.
-  - Node size: the smallest node that fits the job (gpu-s is cheapest per GPU),
-    until node slots run low (cap of 10); then size for the team's queued demand.
-  - High priority means earlier in the queue and no patience. It never
-    preempts running jobs (wasted work, more pages for the platform team).
-"""
 from __future__ import annotations
 
 import heapq
@@ -60,17 +35,16 @@ class ValidationError(BrokerError):
 
 @dataclass
 class Config:
-    policy: str = "smart"                  # "smart" or "naive" (comparison baseline)
-    reaper_idle_minutes: float = 10.0      # N in the brief
+    policy: str = "smart"
+    reaper_idle_minutes: float = 10.0
     max_nodes: int = 10
     patience_minutes: dict = field(default_factory=lambda: {"high": 0.0, "normal": 10.0, "low": 30.0})
-    aging_minutes: float = 60.0            # every 60 min waiting = one priority level up
-    assumed_boot_minutes: float = 6.0      # used only for wait estimates
-    default_overrun: float = 1.2           # estimate correction until a team has history
-    fairness: str = "share"                # "share" (default), "strict" or "fifo"
-    sizing: str = "scarce"                 # "job": smallest node for the job; "scarce": size for
-                                           # team demand only when node slots run low
-    retry_base_minutes: float = 1.0        # backoff after CapacityUnavailable: 1, 2, 4, 8
+    aging_minutes: float = 60.0
+    assumed_boot_minutes: float = 6.0
+    default_overrun: float = 1.2
+    fairness: str = "share"
+    sizing: str = "scarce"
+    retry_base_minutes: float = 1.0
     retry_max_minutes: float = 8.0
 
     def to_dict(self) -> dict:
@@ -84,31 +58,26 @@ class Broker:
         self.now = 0.0
         self.jobs: dict[str, Job] = {}
         self.nodes: dict[str, Node] = {}
-        self.keys: dict[str, str] = {}         # client_key -> job id
+        self.keys: dict[str, str] = {}
         self.events: list[tuple] = []
         self.seq = 0
         self.next_job = 1
-        self.launch_failures = 0               # consecutive CapacityUnavailable
+        self.launch_failures = 0
         self.launch_blocked_until = -1.0
         self.stats = {"launches": 0, "capacity_errors": 0, "never_ready": 0, "reaped": 0}
-        self.on_change: Callable[["Broker"], None] | None = None   # persistence hook
-        # Indexes so scheduling never scans the whole history (rebuilt after a restart).
+        self.on_change: Callable[["Broker"], None] | None = None
         self.queued_ids: set[str] = set()
         self.alive_ids: set[str] = set()
-        self.overrun: dict[str, list[float]] = {}   # team -> recent actual/estimate ratios
+        self.overrun: dict[str, list[float]] = {}
 
     def rebuild_indexes(self) -> None:
         self.queued_ids = {j.id for j in self.jobs.values() if j.status == JobStatus.QUEUED}
         self.alive_ids = {n.id for n in self.nodes.values() if n.state in ALIVE}
 
-    # ======================================================================
-    # Public API
-    # ======================================================================
     def submit(self, team: str, gpus: int, estimated_minutes: float,
                priority: str = "normal", client_key: str | None = None,
                actual_minutes: float | None = None,
                sim_outcome: str = "succeeded") -> tuple[Job, bool]:
-        """Returns (job, created). Same client_key twice returns the first job."""
         team = (team or "").strip()
         if not team:
             raise ValidationError("team is required")
@@ -159,7 +128,6 @@ class Broker:
         return job
 
     def complete(self, job_id: str, outcome: str = "succeeded") -> Job:
-        """Completion reported by a caller (the alternative to the simulated end)."""
         job = self._job(job_id)
         if job.status != JobStatus.RUNNING:
             raise InvalidTransition(f"only running jobs can complete (job is {job.status.value})")
@@ -181,13 +149,11 @@ class Broker:
         self._changed()
 
     def run_until_quiet(self, limit: float = 1e9) -> None:
-        """Process every pending event (used by the trace replay)."""
         while self.events and self.events[0][0] <= limit:
             self._step()
         self._changed()
 
     def add_submission(self, at: float, spec: dict) -> None:
-        """Schedule a future submission (trace replay)."""
         self._push(at, "submit", spec)
 
     def queue(self) -> list[Job]:
@@ -198,9 +164,6 @@ class Broker:
     def alive_nodes(self) -> list[Node]:
         return [self.nodes[i] for i in sorted(self.alive_ids)]
 
-    # ======================================================================
-    # Event loop
-    # ======================================================================
     def _push(self, t: float, kind: str, payload: dict) -> None:
         heapq.heappush(self.events, (t, self.seq, kind, payload))
         self.seq += 1
@@ -215,7 +178,7 @@ class Broker:
         try:
             self.submit(**p)
         except BrokerError:
-            pass   # invalid rows are filtered before replay; never crash the loop
+            pass
 
     def _on_node_ready(self, p: dict) -> None:
         node = self.nodes.get(p["node_id"])
@@ -223,8 +186,6 @@ class Broker:
             return
         node.state = NodeState.READY
         node.ready_at = self.now
-        # Keep the team label for this scheduling pass so the team it was launched
-        # for gets it first; _schedule() opens it to everyone if it stays empty.
         self._mark_idle(node)
 
     def _on_node_failed(self, p: dict) -> None:
@@ -237,13 +198,12 @@ class Broker:
         node.ended_at = self.now
         self._close_owner(node)
         self.provider.terminate_node(node.id, self.now)
-        for jid in self.queued_ids:         # jobs waiting for it must be replanned
+        for jid in self.queued_ids:
             if self.jobs[jid].earmark_node_id == node.id:
                 self.jobs[jid].earmark_node_id = None
 
     def _on_job_end(self, p: dict) -> None:
         job = self.jobs.get(p["job_id"])
-        # Ignore stale events (job was cancelled or completed by a caller).
         if not job or job.status != JobStatus.RUNNING or job.started_at != p["started_at"]:
             return
         self._finish(job, job.sim_outcome)
@@ -257,11 +217,8 @@ class Broker:
             self._terminate(node)
 
     def _on_retry(self, p: dict) -> None:
-        pass  # waking up is enough: _step() runs _schedule() afterwards
+        pass
 
-    # ======================================================================
-    # Scheduling
-    # ======================================================================
     def _order_key(self, job: Job, usage: dict | None = None, share: float | None = None):
         if self.config.policy == "naive":
             return (job.submitted_at, job.id)
@@ -276,20 +233,16 @@ class Broker:
             return (rank, usage.get(job.team, 0), job.submitted_at, job.id)
         if self.config.fairness == "fifo":
             return (rank, job.submitted_at, job.id)
-        # "share": first come, first served, but a team above its fair share of the
-        # GPUs goes behind teams below it. Only bites when one team floods the queue.
         over = 1 if usage.get(job.team, 0) >= share else 0
         return (rank, over, job.submitted_at, job.id)
 
     def _fair_share(self) -> float:
-        """Max-capacity GPUs (10 nodes x 8) split evenly across teams with work."""
         active = {self.jobs[i].team for i in self.queued_ids}
         for nid in self.alive_ids:
             active.update(self.jobs[j].team for j in self.nodes[nid].running)
         return self.config.max_nodes * 8 / max(1, len(active))
 
     def _team_usage(self) -> dict:
-        """GPUs each team is using right now (running jobs)."""
         usage: dict[str, int] = {}
         for nid in self.alive_ids:
             for jid in self.nodes[nid].running:
@@ -302,7 +255,7 @@ class Broker:
         usage = self._team_usage()
         share = self._fair_share()
         pending.sort(key=lambda j: self._order_key(j, usage, share))
-        wait_cache: dict[tuple, float] = {}   # (team, gpus) -> expected wait, until nodes change
+        wait_cache: dict[tuple, float] = {}
         i = 0
         while i < len(pending):
             job = pending[i]
@@ -312,7 +265,6 @@ class Broker:
                 self._place(job, node)
                 wait_cache.clear()
                 if self.config.policy == "smart":
-                    # Fair-share order changed: re-sort the rest of the queue.
                     usage[job.team] = usage.get(job.team, 0) + job.gpus
                     pending[i:] = sorted(pending[i:], key=lambda j: self._order_key(j, usage, share))
                 continue
@@ -329,7 +281,6 @@ class Broker:
             self._launch_for(job)
             if len(self.nodes) != nodes_before:
                 wait_cache.clear()
-        # An empty ready node belongs to nobody: any team may use it next.
         for nid in self.alive_ids:
             n = self.nodes[nid]
             if n.state == NodeState.READY and not n.running:
@@ -348,7 +299,6 @@ class Broker:
                    if self.jobs[i].earmark_node_id == node.id)
 
     def _waiting_for_booting_node(self, job: Job) -> bool:
-        """True if a node that is still booting will take this job."""
         if job.earmark_node_id:
             n = self.nodes.get(job.earmark_node_id)
             if n and n.state == NodeState.LAUNCHING:
@@ -363,7 +313,6 @@ class Broker:
         return False
 
     def _overrun_factor(self, team: str) -> float:
-        """Median actual/estimate of the team's recent finished jobs (estimates run optimistic)."""
         ratios = self.overrun.get(team)
         if not ratios or len(ratios) < 5:
             return self.config.default_overrun
@@ -372,21 +321,17 @@ class Broker:
 
     def _expected_end(self, job: Job) -> float:
         end = job.started_at + job.estimated_minutes * self._overrun_factor(job.team)
-        # Already past its corrected estimate: we cannot predict it, so never wait on it.
         return end if end > self.now else math.inf
 
     def _expected_wait(self, job: Job) -> float:
-        """Minutes until some existing node could take this job, from estimates."""
         best = math.inf
         for n in self.alive_nodes():
             if n.total_gpus < job.gpus:
                 continue
             by_end = sorted(n.running, key=lambda jid: self._expected_end(self.jobs[jid]))
             if n.team is not None and n.team != job.team:
-                # Another team's node: usable only once it is completely empty.
                 t = self._expected_end(self.jobs[by_end[-1]]) if by_end else self.now
             else:
-                # Walk the running jobs in expected-end order until enough GPUs free up.
                 free, t = n.free_gpus - self._earmarked_gpus(n), self.now
                 for jid in by_end:
                     if free >= job.gpus:
@@ -434,16 +379,12 @@ class Broker:
         slots_left = self.config.max_nodes - len(self.alive_ids)
         if (self.config.policy == "naive" or self.config.sizing == "job"
                 or (self.config.sizing == "scarce" and slots_left > 3)):
-            # gpu-s is the cheapest per GPU and small nodes empty out (and get reaped) sooner.
             return smallest_type_for(job.gpus)
-        # Few node slots left (cap of 10): size the node for this team's queued demand,
-        # so a burst of small jobs gets one big node instead of hitting the cap.
         demand = sum(self.jobs[i].gpus for i in self.queued_ids
                      if self.jobs[i].team == job.team and self.jobs[i].earmark_node_id is None)
         return smallest_type_for(min(max(demand, job.gpus), 8))
 
     def _reclaim_empty_node(self, job: Job) -> bool:
-        """At the node cap, give back an empty node that is too small for `job`."""
         empty = [self.nodes[i] for i in sorted(self.alive_ids)
                  if self.nodes[i].state == NodeState.READY and not self.nodes[i].running]
         if not empty:
@@ -451,9 +392,6 @@ class Broker:
         self._terminate(min(empty, key=lambda n: n.total_gpus))
         return True
 
-    # ======================================================================
-    # Lifecycle helpers
-    # ======================================================================
     def _place(self, job: Job, node: Node) -> None:
         self.queued_ids.discard(job.id)
         job.status = JobStatus.RUNNING
@@ -475,7 +413,7 @@ class Broker:
         if status == JobStatus.SUCCEEDED and job.started_at is not None:
             ratios = self.overrun.setdefault(job.team, [])
             ratios.append((self.now - job.started_at) / job.estimated_minutes)
-            del ratios[:-50]      # keep the last 50
+            del ratios[:-50]
 
     def _release(self, job: Job) -> None:
         node = self.nodes.get(job.node_id)
@@ -483,7 +421,7 @@ class Broker:
             node.running.remove(job.id)
             node.used_gpus -= job.gpus
             if not node.running:
-                node.team = None      # empty again: any team may use it next
+                node.team = None
                 self._mark_idle(node)
 
     def _mark_idle(self, node: Node) -> None:

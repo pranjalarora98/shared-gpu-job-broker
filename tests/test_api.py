@@ -48,7 +48,7 @@ def test_state_survives_app_restart(tmp_path):
     c = make_client(tmp_path, "r.db")
     j = c.post("/jobs", json={"team": "nlp", "gpus": 1, "estimated_minutes": 60}).json()
     c.post("/clock/advance", json={"minutes": 10})
-    c2 = TestClient(create_app(tmp_path / "r.db"))   # new process, same database
+    c2 = TestClient(create_app(tmp_path / "r.db"))
     assert c2.get("/clock").json()["now_minutes"] == 10
     assert c2.get(f"/jobs/{j['id']}").json()["status"] == "running"
 
