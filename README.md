@@ -1,4 +1,4 @@
-# Job Broker: shared GPU scheduling for Northwind Labs (take-home)
+# Job Broker: shared GPU scheduling for Northwind Labs
 
 A service that accepts GPU jobs from teams, places them on rented nodes, starts
 and stops nodes to control cost, reports cost per team, and finds similar past
